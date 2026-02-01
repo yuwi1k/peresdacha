@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Warehouse PRO System</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <style>
+        body { background-color: #f0f2f5; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .sidebar { min-height: 100vh; background: #2c3e50; color: white; width: 250px; position: fixed; }
+        .sidebar a { color: #bdc3c7; text-decoration: none; display: block; padding: 15px 20px; transition: 0.3s; }
+        .sidebar a:hover, .sidebar a.active { background: #34495e; color: #ecf0f1; border-left: 4px solid #3498db; }
+        .content { margin-left: 250px; padding: 30px; }
+        .card { border: none; box-shadow: 0 4px 6px rgba(0,0,0,0.1); border-radius: 10px; margin-bottom: 20px; }
+        .login-container { max-width: 400px; margin: 100px auto; }
+        .status-badge { font-size: 0.8em; padding: 5px 10px; border-radius: 15px; background: #e1f5fe; color: #0288d1; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div v-if="!token" class="container">
+            <div class="card login-container p-4 shadow-lg">
+                <h3 class="text-center mb-4">Warehouse PRO</h3>
+                <div class="mb-3">
+                    <label>Логин</label>
+                    <input v-model="loginForm.username" type="text" class="form-control" placeholder="admin">
+                </div>
+                <div class="mb-3">
+                    <label>Пароль</label>
+                    <input v-model="loginForm.password" type="password" class="form-control" placeholder="******">
+                </div>
+                <button @click="login" class="btn btn-primary w-100 py-2">Войти в систему</button>
+                <p v-if="errorMsg" class="text-danger mt-3 text-center small">{{ errorMsg }}</p>
+            </div>
+        </div>
+
+        <div v-else class="d-flex">
+            <div class="sidebar">
+                <div class="p-4 text-center border-bottom border-secondary">
+                    <h5>📦 WAREHOUSE</h5>
+                    <small class="text-muted">{{ userRole }}</small>
+                </div>
+                <a @click="currentView = 'inventory'" :class="{active: currentView==='inventory'}">📊 Остатки (Инвентарь)</a>
+                <a @click="currentView = 'products'" :class="{active: currentView==='products'}">📋 Товары</a>
+                <a @click="currentView = 'orders'" :class="{active: currentView==='orders'}">🛒 Оформление заказа</a>
+                <a @click="logout" class="text-danger mt-5">🚪 Выход</a>
+            </div>
+
+            <div class="content w-100">
+                <div v-if="currentView === 'inventory'">
+                    <h2 class="mb-4">Текущие остатки</h2>
+                    <div class="card p-3">
+                        <table class="table table-hover">
+                            <thead class="table-light"><tr><th>Товар</th><th>Артикул</th><th>Количество</th></tr></thead>
+                            <tbody>
+                                <tr v-for="item in inventory" :key="item.sku">
+                                    <td>{{ item.product }}</td>
+                                    <td><span class="status-badge">{{ item.sku }}</span></td>
+                                    <td :class="{'text-danger fw-bold': item.quantity < 5, 'text-success fw-bold': item.quantity >= 5}">
+                                        {{ item.quantity }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <button @click="loadInventory" class="btn btn-outline-secondary btn-sm" style="width: 150px">↻ Обновить</button>
+                    </div>
+                </div>
+
+                <div v-if="currentView === 'products'">
+                    <h2 class="mb-4">Каталог товаров</h2>
+                    <div class="card p-3">
+                        <table class="table">
+                            <thead class="table-light"><tr><th>ID</th><th>SKU</th><th>Название</th><th>Ед. изм.</th></tr></thead>
+                            <tbody>
+                                <tr v-for="prod in products" :key="prod.id">
+                                    <td>{{ prod.id }}</td>
+                                    <td>{{ prod.sku }}</td>
+                                    <td>{{ prod.name }}</td>
+                                    <td>{{ prod.unit }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <button @click="loadProducts" class="btn btn-outline-secondary btn-sm">↻ Обновить список</button>
+                    </div>
+                </div>
+
+                <div v-if="currentView === 'orders'">
+                    <h2 class="mb-4">Новый заказ (Списание)</h2>
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="card p-4">
+                                <h5>Добавить товар в корзину</h5>
+                                <div class="mb-3">
+                                    <label>Выберите товар</label>
+                                    <select v-model="orderForm.selectedProduct" class="form-select">
+                                        <option v-for="prod in products" :value="prod.id">{{ prod.name }} ({{ prod.sku }})</option>
+                                    </select>
+                                </div>
+                                <div class="mb-3">
+                                    <label>Количество</label>
+                                    <input v-model.number="orderForm.quantity" type="number" class="form-control" min="1">
+                                </div>
+                                <button @click="addToCart" class="btn btn-success w-100">⬇ Добавить в список</button>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="card p-4">
+                                <h5>Состав заказа</h5>
+                                <ul class="list-group mb-3">
+                                    <li v-for="(item, idx) in cart" class="list-group-item d-flex justify-content-between align-items-center">
+                                        Товар ID: {{ item.product_id }} — {{ item.quantity }} шт.
+                                        <button @click="cart.splice(idx, 1)" class="btn btn-sm btn-danger">X</button>
+                                    </li>
+                                </ul>
+                                <div v-if="cart.length === 0" class="text-muted text-center mb-3">Список пуст</div>
+                                <button @click="submitOrder" :disabled="cart.length === 0" class="btn btn-primary w-100">✅ Оформить и Списать</button>
+                                <div v-if="orderSuccess" class="alert alert-success mt-3">Заказ #{{ orderSuccess }} успешно создан! Товар списан.</div>
+                                <div v-if="orderError" class="alert alert-danger mt-3">{{ orderError }}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, onMounted, watch } = Vue;
+        const API_URL = 'http://127.0.0.1:8000';
+
+        createApp({
+            setup() {
+                const token = ref(localStorage.getItem('token') || '');
+                const userRole = ref('');
+                const currentView = ref('inventory');
+                const errorMsg = ref('');
+                
+                // Данные
+                const loginForm = ref({ username: '', password: '' });
+                const inventory = ref([]);
+                const products = ref([]);
+                
+                // Заказ
+                const orderForm = ref({ selectedProduct: null, quantity: 1 });
+                const cart = ref([]);
+                const orderSuccess = ref(null);
+                const orderError = ref(null);
+
+                // --- АВТОРИЗАЦИЯ ---
+                const login = async () => {
+                    try {
+                        const formData = new FormData();
+                        formData.append('username', loginForm.value.username);
+                        formData.append('password', loginForm.value.password);
+
+                        const res = await axios.post(`${API_URL}/token`, formData);
+                        token.value = res.data.access_token;
+                        localStorage.setItem('token', token.value);
+                        errorMsg.value = '';
+                        loadData();
+                    } catch (e) {
+                        errorMsg.value = "Ошибка входа! Проверьте логин/пароль.";
+                    }
+                };
+
+                const logout = () => {
+                    token.value = '';
+                    localStorage.removeItem('token');
+                    cart.value = [];
+                };
+
+                // --- ЗАГРУЗКА ДАННЫХ ---
+                const getAuthHeader = () => ({ headers: { Authorization: `Bearer ${token.value}` } });
+
+                const loadInventory = async () => {
+                    try {
+                        const res = await axios.get(`${API_URL}/warehouse/inventory`, getAuthHeader());
+                        inventory.value = res.data;
+                    } catch (e) { console.error(e); }
+                };
+
+                const loadProducts = async () => {
+                    try {
+                        const res = await axios.get(`${API_URL}/products`, getAuthHeader());
+                        products.value = res.data;
+                    } catch (e) { console.error(e); }
+                };
+
+                const loadData = () => {
+                    if (!token.value) return;
+                    loadInventory();
+                    loadProducts();
+                };
+
+                // --- ЛОГИКА ЗАКАЗОВ ---
+                const addToCart = () => {
+                    if (!orderForm.value.selectedProduct || orderForm.value.quantity <= 0) return;
+                    cart.value.push({
+                        product_id: orderForm.value.selectedProduct,
+                        quantity: orderForm.value.quantity
+                    });
+                };
+
+                const submitOrder = async () => {
+                    orderSuccess.value = null;
+                    orderError.value = null;
+                    try {
+                        const payload = { items: cart.value };
+                        const res = await axios.post(`${API_URL}/orders`, payload, getAuthHeader());
+                        orderSuccess.value = res.data.id;
+                        cart.value = []; 
+                        loadInventory(); 
+                    } catch (e) {
+                        orderError.value = e.response?.data?.detail || "Ошибка при создании заказа";
+                    }
+                };
+
+                onMounted(() => {
+                    if (token.value) loadData();
+                });
+
+                // Следим за переключением вкладок
+                watch(currentView, (newVal) => {
+                    if (token.value) {
+                        if (newVal === 'inventory') loadInventory();
+                        if (newVal === 'products') loadProducts();
+                    }
+                });
+
+                return {
+                    token, loginForm, errorMsg, login, logout,
+                    currentView, userRole,
+                    inventory, products, loadInventory, loadProducts,
+                    orderForm, cart, addToCart, submitOrder, orderSuccess, orderError
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
